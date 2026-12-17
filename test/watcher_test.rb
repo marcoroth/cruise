@@ -128,4 +128,25 @@ class WatcherTest < Minitest::Spec
   ensure
     FileUtils.rm_rf(directory)
   end
+
+  it "reports the destination of a rename as renamed" do
+    directory = File.realpath(Dir.mktmpdir("cruise-rename"))
+    source = File.join(directory, "before.txt")
+    destination = File.join(directory, "after.txt")
+
+    File.write(source, "hey")
+    watcher = Cruise::Watcher.new(directory, debounce: 0.02)
+
+    begin
+      sleep 0.2
+      File.rename(source, destination)
+
+      event = wait_for_event(watcher) { |candidate| candidate.path == destination && candidate.kind == "renamed" }
+
+      refute_nil event, "expected a renamed event for the destination"
+    ensure
+      watcher.close
+      FileUtils.rm_rf(directory)
+    end
+  end
 end

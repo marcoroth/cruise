@@ -49,6 +49,8 @@ The callback receives a `Cruise::Event` with two attributes:
 | `event.path` | Absolute path to the changed file                                                      |
 | `event.kind` | One of: `"created"`, `"modified"`, `"renamed"`, `"removed"`, `"accessed"`, `"changed"` |
 
+A rename reports each path it touches as `"renamed"`, so check whether `event.path` still exists to tell the old name from the new one.
+
 ### Multiple Directories
 
 Watch several paths at once:
