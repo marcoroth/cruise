@@ -7,12 +7,12 @@ require_relative "cruise/event"
 require_relative "cruise/watcher"
 
 begin
-  ruby_version = RUBY_VERSION.split(".").take(2).join(".")
+  major, minor, _patch = RUBY_VERSION.split(".") #: [String, String, String]
 
   begin
-    require "cruise/#{ruby_version}/cruise"
+    require_relative "cruise/#{major}.#{minor}/cruise"
   rescue LoadError
-    require "cruise/cruise"
+    require_relative "cruise/cruise"
   end
 rescue LoadError => e
   raise LoadError, "Failed to load Cruise native extension: #{e.message}"
