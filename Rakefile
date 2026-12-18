@@ -23,15 +23,12 @@ begin
     "x86_64-linux-musl"
   ].freeze
 
-  RB_SYS_PLATFORM_MAP = {
-    "aarch64-linux-gnu" => "aarch64-linux",
-    "aarch64-linux-musl" => "aarch64-linux-musl",
-    "arm-linux-gnu" => "arm-linux",
-    "arm64-darwin" => "arm64-darwin",
-    "x86_64-darwin" => "x86_64-darwin",
-    "x86_64-linux-gnu" => "x86_64-linux",
-    "x86_64-linux-musl" => "x86_64-linux-musl",
-  }.freeze
+  RCD_NATIVE_RUBY = "4.1.0-preview2"
+
+  RUSTUP_SETUP = "export RUSTUP_HOME=/tmp/rustup CARGO_HOME=/tmp/cargo PATH=/tmp/cargo/bin:$PATH && " \
+                 "(command -v cargo > /dev/null || " \
+                 "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | " \
+                 "sh -s -- -y --profile minimal --no-modify-path)"
 
   Rake::ExtensionTask.new do |ext|
     ext.name = "cruise"
@@ -47,8 +44,6 @@ begin
     task "prepare" do
       require "rake_compiler_dock"
 
-      sh "bundle config set cache_all true"
-
       gemspec_path = File.expand_path("./cruise.gemspec", __dir__)
       spec = eval(File.read(gemspec_path), binding, gemspec_path)
 
@@ -63,15 +58,11 @@ begin
 
       desc "Build the native gem for #{platform}"
       task platform => "prepare" do
-        require "rb_sys"
-
-        rb_sys_platform = RB_SYS_PLATFORM_MAP.fetch(platform)
-
         RakeCompilerDock.sh(
-          "export RCD_PLATFORM=#{platform} && " \
-          "bundle --local && rake native:#{platform} gem RUBY_CC_VERSION='#{ENV.fetch("RUBY_CC_VERSION", nil)}'",
+          "#{RUSTUP_SETUP} && export RCD_PLATFORM=#{platform} && " \
+          "rake native:#{platform} gem RUBY_CC_VERSION='#{ENV.fetch("RUBY_CC_VERSION", nil)}'",
           platform: platform,
-          image: "rbsys/#{rb_sys_platform}:#{RbSys::VERSION}"
+          ruby: RCD_NATIVE_RUBY
         )
       end
     end
