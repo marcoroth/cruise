@@ -16,3 +16,6 @@ gems:
 
   - name: rbs
     ignore: true
+
+  - name: prism
+    ignore: true
