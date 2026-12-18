@@ -17,8 +17,8 @@ use std::time::Duration;
 
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use notify::event::{CreateKind, ModifyKind, RemoveKind};
-use notify::{ErrorKind, EventKind, RecursiveMode};
-use notify_debouncer_full::{new_debouncer, DebounceEventResult};
+use notify::{ErrorKind, EventKind, RecommendedWatcher, RecursiveMode};
+use notify_debouncer_full::{new_debouncer_opt, DebounceEventResult, NoCache};
 
 const MAX_QUEUED_ERRORS: usize = 64;
 
@@ -102,33 +102,35 @@ impl Watcher {
 
     let callback_shared = Arc::clone(&shared);
 
-    let mut debouncer = match new_debouncer(Duration::from_secs_f64(debounce), None, move |result: DebounceEventResult| {
-      match result {
-        Ok(events) => {
-          let mut added = false;
+    let handler = move |result: DebounceEventResult| match result {
+      Ok(events) => {
+        let mut added = false;
 
-          for debounced_event in events {
-            if callback_shared.enqueue(debounced_event.event) {
-              added = true;
-            }
-          }
-
-          if added {
-            callback_shared.wake();
+        for debounced_event in events {
+          if callback_shared.enqueue(debounced_event.event) {
+            added = true;
           }
         }
 
-        Err(errors) => {
-          for error in &errors {
-            callback_shared.enqueue_error(describe_error(error));
-          }
-
-          if !errors.is_empty() {
-            callback_shared.wake();
-          }
+        if added {
+          callback_shared.wake();
         }
       }
-    }) {
+
+      Err(errors) => {
+        for error in &errors {
+          callback_shared.enqueue_error(describe_error(error));
+        }
+
+        if !errors.is_empty() {
+          callback_shared.wake();
+        }
+      }
+    };
+
+    let debouncer = new_debouncer_opt::<_, RecommendedWatcher, NoCache>(Duration::from_secs_f64(debounce), None, handler, NoCache, notify::Config::default());
+
+    let mut debouncer = match debouncer {
       Ok(debouncer) => debouncer,
 
       Err(error) => {
