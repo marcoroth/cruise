@@ -31,7 +31,8 @@ jobs:
           - x86_64-linux-gnu
           - x86_64-linux-musl
 
-    runs-on: ubuntu-latest
+    # TODO: Go back to ubuntu-latest once .ruby-version names a Ruby that ruby/setup-ruby ships for ubuntu-26.04 (4.0.2 is not)
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
 
     steps:
@@ -64,7 +65,8 @@ jobs:
     if: github.event_name == 'release' && github.repository_owner == 'marcoroth'
     needs: build
     timeout-minutes: 30
-    runs-on: ubuntu-latest
+    # TODO: Go back to ubuntu-latest once .ruby-version names a Ruby that ruby/setup-ruby ships for ubuntu-26.04 (4.0.2 is not)
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
       id-token: write

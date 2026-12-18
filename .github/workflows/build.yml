@@ -9,7 +9,8 @@ on:
 
 jobs:
   build:
-    runs-on: ${{ matrix.os }}
+    # TODO: Go back to matrix.os together with the ubuntu-24.04 pin in build-gems.yml
+    runs-on: ${{ matrix.os == 'ubuntu-latest' && 'ubuntu-24.04' || matrix.os }}
     name: Ruby ${{ matrix.ruby }} / ${{ matrix.os }}
     strategy:
       fail-fast: false

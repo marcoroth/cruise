@@ -61,10 +61,6 @@ gems:
     revision: fab0baffe7dc4c7306137372fe9f0e2a53c14e12
     remote: https://github.com/ruby/gem_rbs_collection.git
     repo_dir: gems
-- name: prism
-  version: 1.9.0
-  source:
-    type: rubygems
 - name: rainbow
   version: '3.0'
   source:
