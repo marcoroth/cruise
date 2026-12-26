@@ -200,7 +200,7 @@ Cruise shares `io-watch`'s preference for a single, native-events-only interface
 
 ## Development
 
-**Requirements:** Rust toolchain, Ruby 3.2+
+**Requirements:** Rust toolchain, Ruby 3.3+
 
 ```bash
 git clone https://github.com/marcoroth/cruise
