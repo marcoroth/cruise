@@ -23,7 +23,7 @@ begin
     "x86_64-linux-musl"
   ].freeze
 
-  RCD_NATIVE_RUBY = "4.1.0-preview2"
+  RCD_NATIVE_RUBY = "4.1.0"
 
   RUSTUP_SETUP = "export RUSTUP_HOME=/tmp/rustup CARGO_HOME=/tmp/cargo PATH=/tmp/cargo/bin:$PATH && " \
                  "(command -v cargo > /dev/null || " \
