@@ -11,8 +11,9 @@ use std::any::Any;
 use std::collections::VecDeque;
 use std::os::fd::RawFd;
 use std::os::raw::{c_int, c_void};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use globset::{Glob, GlobSet, GlobSetBuilder};
@@ -38,7 +39,7 @@ impl Shared {
       return false;
     }
 
-    let mut queue = self.pending.lock().unwrap();
+    let mut queue = lock(&self.pending);
     let mut added = false;
 
     for path in event.paths {
@@ -55,8 +56,36 @@ impl Shared {
     added
   }
 
+  fn handle(&self, result: DebounceEventResult) {
+    match result {
+      Ok(events) => {
+        let mut added = false;
+
+        for debounced_event in events {
+          if self.enqueue(debounced_event.event) {
+            added = true;
+          }
+        }
+
+        if added {
+          self.wake();
+        }
+      }
+
+      Err(errors) => {
+        for error in &errors {
+          self.enqueue_error(describe_error(error));
+        }
+
+        if !errors.is_empty() {
+          self.wake();
+        }
+      }
+    }
+  }
+
   fn enqueue_error(&self, message: String) {
-    let mut errors = self.errors.lock().unwrap();
+    let mut errors = lock(&self.errors);
 
     while errors.len() >= MAX_QUEUED_ERRORS {
       errors.pop_front();
@@ -89,6 +118,7 @@ pub struct Watcher {
 
 impl Watcher {
   pub fn new(paths: &[String], debounce: f64, globs: &[String], only_kinds: Vec<String>) -> Result<(Self, RawFd), String> {
+    let debounce = Duration::try_from_secs_f64(debounce).map_err(|error| format!("Invalid debounce: {error}"))?;
     let glob_set = build_glob_set(globs)?;
     let (read_fd, write_fd) = make_pipe()?;
 
@@ -102,33 +132,16 @@ impl Watcher {
 
     let callback_shared = Arc::clone(&shared);
 
-    let handler = move |result: DebounceEventResult| match result {
-      Ok(events) => {
-        let mut added = false;
+    let handler = move |result: DebounceEventResult| {
+      let handled = catch_unwind(AssertUnwindSafe(|| callback_shared.handle(result)));
 
-        for debounced_event in events {
-          if callback_shared.enqueue(debounced_event.event) {
-            added = true;
-          }
-        }
-
-        if added {
-          callback_shared.wake();
-        }
-      }
-
-      Err(errors) => {
-        for error in &errors {
-          callback_shared.enqueue_error(describe_error(error));
-        }
-
-        if !errors.is_empty() {
-          callback_shared.wake();
-        }
+      if let Err(payload) = handled {
+        callback_shared.enqueue_error(format!("Cruise panicked: {}", panic_message(&*payload)));
+        callback_shared.wake();
       }
     };
 
-    let debouncer = new_debouncer_opt::<_, RecommendedWatcher, NoCache>(Duration::from_secs_f64(debounce), None, handler, NoCache, notify::Config::default());
+    let debouncer = new_debouncer_opt::<_, RecommendedWatcher, NoCache>(debounce, None, handler, NoCache, notify::Config::default());
 
     let mut debouncer = match debouncer {
       Ok(debouncer) => debouncer,
@@ -163,12 +176,25 @@ impl Watcher {
   }
 
   pub fn poll(&self) -> Option<(String, String)> {
-    self.shared.pending.lock().unwrap().pop_front()
+    lock(&self.shared.pending).pop_front()
   }
 
   pub fn poll_error(&self) -> Option<String> {
-    self.shared.errors.lock().unwrap().pop_front()
+    lock(&self.shared.errors).pop_front()
   }
+}
+
+/// Locks a queue, also when a panic poisoned it: every push and pop leaves the queue usable.
+fn lock<T>(queue: &Mutex<VecDeque<T>>) -> MutexGuard<'_, VecDeque<T>> {
+  queue.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub(crate) fn panic_message(payload: &(dyn Any + Send)) -> String {
+  payload
+    .downcast_ref::<&str>()
+    .map(|message| (*message).to_string())
+    .or_else(|| payload.downcast_ref::<String>().cloned())
+    .unwrap_or_else(|| "unknown panic".to_string())
 }
 
 fn describe_error(error: &notify::Error) -> String {
@@ -235,5 +261,23 @@ fn event_kind_to_string(kind: &EventKind) -> &'static str {
     EventKind::Remove(_) => "removed",
     EventKind::Access(_) => "accessed",
     EventKind::Any | EventKind::Other => "changed",
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn a_poisoned_queue_stays_usable() {
+    let queue = Mutex::new(VecDeque::from([1]));
+
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+      let _guard = queue.lock().unwrap();
+      panic!("poison the queue");
+    }));
+
+    assert!(queue.is_poisoned());
+    assert_eq!(lock(&queue).pop_front(), Some(1));
   }
 }

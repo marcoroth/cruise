@@ -87,7 +87,7 @@ static VALUE watcher_initialize_native(VALUE self, VALUE paths, VALUE debounce, 
     const char *message_cstr = StringValueCStr(message);
     VALUE error_class = rb_eRuntimeError;
 
-    if (strstr(message_cstr, "does not exist") || strstr(message_cstr, "Invalid glob pattern")) {
+    if (strstr(message_cstr, "does not exist") || strstr(message_cstr, "Invalid glob pattern") || strstr(message_cstr, "Invalid debounce")) {
       error_class = rb_eArgError;
     }
 

@@ -13,8 +13,10 @@
 
 use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_int};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr;
 
+use crate::watcher::panic_message;
 use crate::Watcher;
 
 /// A single filesystem event handed to the C side. Both strings are owned by
@@ -64,7 +66,10 @@ pub unsafe extern "C" fn cruise_watcher_new(
   let globs = c_string_array(globs, glob_count);
   let only = c_string_array(only_kinds, only_count);
 
-  match Watcher::new(&paths, debounce, &globs, only) {
+  let created = catch_unwind(AssertUnwindSafe(|| Watcher::new(&paths, debounce, &globs, only)))
+    .unwrap_or_else(|payload| Err(format!("Cruise panicked: {}", panic_message(&*payload))));
+
+  match created {
     Ok((watcher, read_fd)) => {
       if !out_read_fd.is_null() {
         *out_read_fd = read_fd;
@@ -134,7 +139,8 @@ pub unsafe extern "C" fn cruise_watcher_poll_error(watcher: *mut Watcher, out_me
 #[no_mangle]
 pub unsafe extern "C" fn cruise_watcher_free(watcher: *mut Watcher) {
   if !watcher.is_null() {
-    drop(Box::from_raw(watcher));
+    // Runs from Ruby's GC, which has nowhere to report a panic to.
+    let _ = catch_unwind(AssertUnwindSafe(|| drop(Box::from_raw(watcher))));
   }
 }
 

@@ -15,6 +15,14 @@ class CruiseTest < Minitest::Spec
     end
   end
 
+  it "raises on a debounce that is not a duration instead of aborting the process" do
+    [-1, Float::NAN, Float::INFINITY].each do |debounce|
+      error = assert_raises(ArgumentError) { Cruise::Watcher.new(["."], debounce: debounce) }
+
+      assert_includes error.message, "Invalid debounce"
+    end
+  end
+
   it "warns on stderr by default when the watcher reports an error" do
     _stdout, stderr = capture_io do
       Cruise::DEFAULT_ERROR_HANDLER.call("watch limit reached")
