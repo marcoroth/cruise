@@ -42,7 +42,8 @@ unsafe fn c_string_array(pointer: *const *const c_char, count: usize) -> Vec<Str
     .collect()
 }
 
-/// Create a watcher over `paths`, filtered by `globs` and `only_kinds`.
+/// Create a watcher over `paths`, filtered by `globs` and `only_kinds`. At most
+/// `limit` unread events are kept, or any number when it is 0.
 ///
 /// On success returns a heap-allocated handle and writes the read end of the
 /// event pipe to `out_read_fd` (ownership transfers to the caller). On error
@@ -57,6 +58,7 @@ pub unsafe extern "C" fn cruise_watcher_new(
   glob_count: usize,
   only_kinds: *const *const c_char,
   only_count: usize,
+  limit: usize,
   out_read_fd: *mut c_int,
   out_error: *mut *mut c_char,
 ) -> *mut Watcher {
@@ -64,7 +66,9 @@ pub unsafe extern "C" fn cruise_watcher_new(
   let globs = c_string_array(globs, glob_count);
   let only = c_string_array(only_kinds, only_count);
 
-  match Watcher::new(&paths, debounce, &globs, only) {
+  let limit = if limit == 0 { None } else { Some(limit) };
+
+  match Watcher::new(&paths, debounce, &globs, only, limit) {
     Ok((watcher, read_fd)) => {
       if !out_read_fd.is_null() {
         *out_read_fd = read_fd;

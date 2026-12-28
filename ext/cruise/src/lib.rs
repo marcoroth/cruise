@@ -5,6 +5,7 @@
 //! knows nothing about Ruby: it hands filtered `(path, kind)` pairs across the
 //! FFI boundary and lets the C wrapper turn them into Ruby objects.
 
+mod backend;
 mod ffi;
 mod watcher;
 

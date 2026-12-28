@@ -1,9 +1,12 @@
 # Generated from lib/cruise/watcher.rb with RBS::Inline
 
 module Cruise
+  class ForkedProcessError < RuntimeError
+  end
+
   class Watcher
-    # : (*paths paths, ?glob: globs?, ?debounce: debounce, ?only: kinds?) -> void
-    def initialize: (*paths paths, ?glob: globs?, ?debounce: debounce, ?only: kinds?) -> void
+    # : (*paths paths, ?glob: globs?, ?debounce: debounce, ?only: kinds?, ?limit: Integer?) -> void
+    def initialize: (*paths paths, ?glob: globs?, ?debounce: debounce, ?only: kinds?, ?limit: Integer?) -> void
 
     # : () -> IO
     def io: () -> IO
@@ -19,7 +22,7 @@ module Cruise
 
     private
 
-    # : (Array[String] paths, Float debounce, Array[String] globs, Array[String] only_kinds) -> void
-    def initialize_native: (Array[String] paths, Float debounce, Array[String] globs, Array[String] only_kinds) -> void
+    # : (Array[String] paths, Float debounce, Array[String] globs, Array[String] only_kinds, Integer limit) -> void
+    def initialize_native: (Array[String] paths, Float debounce, Array[String] globs, Array[String] only_kinds, Integer limit) -> void
   end
 end

@@ -7,39 +7,50 @@
 //! (`IO#wait_readable`) instead of blocking a thread — which is what makes the
 //! watcher cooperate with Ruby's fiber scheduler.
 
-use std::any::Any;
 use std::collections::VecDeque;
+use std::mem::ManuallyDrop;
 use std::os::fd::RawFd;
 use std::os::raw::{c_int, c_void};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use notify::event::{CreateKind, ModifyKind, RemoveKind};
-use notify::{ErrorKind, EventKind, RecommendedWatcher, RecursiveMode};
-use notify_debouncer_full::{new_debouncer_opt, DebounceEventResult, NoCache};
+use notify::EventKind;
+
+use crate::backend::{backend_available, Backend};
 
 const MAX_QUEUED_ERRORS: usize = 64;
 
-struct Shared {
-  pending: Mutex<VecDeque<(String, String)>>,
+#[derive(Default)]
+struct Pending {
+  events: VecDeque<(String, String)>,
+  overflowed: bool,
+}
+
+pub(crate) struct Shared {
+  pending: Mutex<Pending>,
   errors: Mutex<VecDeque<String>>,
   glob_set: Option<GlobSet>,
   only_kinds: Vec<String>,
+  limit: Option<usize>,
   write_fd: RawFd,
 }
 
 impl Shared {
-  fn enqueue(&self, event: notify::Event) -> bool {
+  pub(crate) fn enqueue(&self, event: notify::Event) -> bool {
+    let mut added = false;
+
+    if event.need_rescan() {
+      self.enqueue_error("The operating system dropped events, so some changes were not reported.".to_string());
+      added = true;
+    }
+
     let kind = event_kind_to_string(&event.kind);
 
     if !self.only_kinds.is_empty() && !self.only_kinds.iter().any(|allowed| allowed == kind) {
-      return false;
+      return added;
     }
-
-    let mut queue = self.pending.lock().unwrap();
-    let mut added = false;
 
     for path in event.paths {
       if let Some(ref globs) = self.glob_set {
@@ -48,14 +59,35 @@ impl Shared {
         }
       }
 
-      queue.push_back((path.to_string_lossy().into_owned(), kind.to_string()));
-      added = true;
+      if self.push(path.to_string_lossy().into_owned(), kind) {
+        added = true;
+      }
     }
 
     added
   }
 
-  fn enqueue_error(&self, message: String) {
+  fn push(&self, path: String, kind: &str) -> bool {
+    let mut pending = self.pending.lock().unwrap();
+
+    if self.limit.is_some_and(|limit| pending.events.len() >= limit) {
+      let first = !pending.overflowed;
+      pending.overflowed = true;
+      drop(pending);
+
+      if first {
+        self.enqueue_error("The event queue is full, so some changes were not reported.".to_string());
+      }
+
+      return first;
+    }
+
+    pending.events.push_back((path, kind.to_string()));
+
+    true
+  }
+
+  pub(crate) fn enqueue_error(&self, message: String) {
     let mut errors = self.errors.lock().unwrap();
 
     while errors.len() >= MAX_QUEUED_ERRORS {
@@ -65,7 +97,7 @@ impl Shared {
     errors.push_back(message);
   }
 
-  fn wake(&self) {
+  pub(crate) fn wake(&self) {
     let byte = [1u8];
     let _ = unsafe { libc::write(self.write_fd, byte.as_ptr() as *const c_void, 1) };
   }
@@ -79,59 +111,35 @@ impl Drop for Shared {
 
 /// A live filesystem watcher.
 ///
-/// Holds the debouncer alive (dropping it stops watching) and the shared queue
+/// Holds the backend alive (dropping it stops watching) and the shared queue
 /// the consumer drains. The read end of the self-pipe is handed to the caller
 /// by [`Watcher::new`] and owned by them from that point on.
 pub struct Watcher {
-  _debouncer: Box<dyn Any>,
+  backend: ManuallyDrop<Backend>,
   shared: Arc<Shared>,
+  owner: u32,
 }
 
 impl Watcher {
-  pub fn new(paths: &[String], debounce: f64, globs: &[String], only_kinds: Vec<String>) -> Result<(Self, RawFd), String> {
+  pub fn new(paths: &[String], debounce: f64, globs: &[String], only_kinds: Vec<String>, limit: Option<usize>) -> Result<(Self, RawFd), String> {
+    if !backend_available() {
+      return Err("FSEvents cannot be used in a forked process on macOS".to_string());
+    }
+
     let glob_set = build_glob_set(globs)?;
     let (read_fd, write_fd) = make_pipe()?;
 
     let shared = Arc::new(Shared {
-      pending: Mutex::new(VecDeque::new()),
+      pending: Mutex::new(Pending::default()),
       errors: Mutex::new(VecDeque::new()),
       glob_set,
       only_kinds,
+      limit,
       write_fd,
     });
 
-    let callback_shared = Arc::clone(&shared);
-
-    let handler = move |result: DebounceEventResult| match result {
-      Ok(events) => {
-        let mut added = false;
-
-        for debounced_event in events {
-          if callback_shared.enqueue(debounced_event.event) {
-            added = true;
-          }
-        }
-
-        if added {
-          callback_shared.wake();
-        }
-      }
-
-      Err(errors) => {
-        for error in &errors {
-          callback_shared.enqueue_error(describe_error(error));
-        }
-
-        if !errors.is_empty() {
-          callback_shared.wake();
-        }
-      }
-    };
-
-    let debouncer = new_debouncer_opt::<_, RecommendedWatcher, NoCache>(Duration::from_secs_f64(debounce), None, handler, NoCache, notify::Config::default());
-
-    let mut debouncer = match debouncer {
-      Ok(debouncer) => debouncer,
+    let mut backend = match Backend::new(debounce, Arc::clone(&shared)) {
+      Ok(backend) => backend,
 
       Err(error) => {
         unsafe { libc::close(read_fd) };
@@ -147,7 +155,7 @@ impl Watcher {
         return Err(format!("Path does not exist: {}", watch_path.display()));
       }
 
-      if let Err(error) = debouncer.watch(&watch_path, RecursiveMode::Recursive) {
+      if let Err(error) = backend.watch(&watch_path) {
         unsafe { libc::close(read_fd) };
         return Err(format!("Failed to watch path: {error}"));
       }
@@ -155,30 +163,47 @@ impl Watcher {
 
     Ok((
       Watcher {
-        _debouncer: Box::new(debouncer),
+        backend: ManuallyDrop::new(backend),
         shared,
+        owner: std::process::id(),
       },
       read_fd,
     ))
   }
 
   pub fn poll(&self) -> Option<(String, String)> {
-    self.shared.pending.lock().unwrap().pop_front()
+    let mut pending = self.lock(&self.shared.pending)?;
+    let event = pending.events.pop_front();
+
+    if pending.events.is_empty() {
+      pending.overflowed = false;
+    }
+
+    event
   }
 
   pub fn poll_error(&self) -> Option<String> {
-    self.shared.errors.lock().unwrap().pop_front()
+    self.lock(&self.shared.errors)?.pop_front()
+  }
+
+  fn lock<'a, T>(&self, mutex: &'a Mutex<T>) -> Option<MutexGuard<'a, T>> {
+    if self.is_inherited() {
+      mutex.try_lock().ok()
+    } else {
+      Some(mutex.lock().unwrap())
+    }
+  }
+
+  fn is_inherited(&self) -> bool {
+    self.owner != std::process::id()
   }
 }
 
-fn describe_error(error: &notify::Error) -> String {
-  match error.kind {
-    ErrorKind::MaxFilesWatch => format!(
-      "Reached the limit of watched files, so parts of the watched tree are no longer monitored. \
-       On Linux raise it with `sysctl fs.inotify.max_user_watches`. ({error})"
-    ),
-
-    _ => error.to_string(),
+impl Drop for Watcher {
+  fn drop(&mut self) {
+    if !self.is_inherited() {
+      unsafe { ManuallyDrop::drop(&mut self.backend) };
+    }
   }
 }
 
