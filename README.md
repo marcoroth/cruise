@@ -102,6 +102,8 @@ Cruise.watch("src", debounce: 0.5) do |event|
 end
 ```
 
+With `debounce: 0` events are reported as soon as the operating system delivers them, without merging repeated ones.
+
 ### Proc Callback
 
 You can also pass a `Proc` via the `callback:` keyword:
@@ -111,6 +113,33 @@ handler = proc { |event| puts event }
 
 Cruise.watch("app/views", callback: handler)
 ```
+
+### Rails
+
+`Cruise::EventedFileUpdateChecker` is a drop-in replacement for `ActiveSupport::EventedFileUpdateChecker` that doesn't need the `listen` gem. Rails uses it to find out whether code, routes and locales have to be reloaded:
+
+```ruby
+# config/environments/development.rb
+require "cruise/evented_file_update_checker"
+
+Rails.application.configure do
+  config.file_watcher = Cruise::EventedFileUpdateChecker
+end
+```
+
+It isn't loaded by `require "cruise"`, and Cruise doesn't depend on `activesupport`.
+
+You can also use it on its own. It takes a list of files, a hash of directories with the extensions to watch in them (an empty list means every file), and a block:
+
+```ruby
+checker = Cruise::EventedFileUpdateChecker.new(["config/routes.rb"], "app" => [:rb, :erb]) { reload }
+
+checker.updated?           # => true once something changed
+checker.execute_if_updated # runs the block and returns true if something changed
+checker.execute            # always runs the block
+```
+
+macOS doesn't allow FSEvents in a process that was forked without an `exec`, like a Puma worker in cluster mode. The checker compares modification times there, as `ActiveSupport::FileUpdateChecker` does. It also does that, with a warning, when the system can't watch any more files.
 
 ### Stopping
 
@@ -171,6 +200,10 @@ end
 ```
 
 `Cruise::Watcher.new` takes the same paths keyword arguments as `Cruise.watch`, it's the watcher `Cruise.watch` runs internally.
+
+If you don't poll regularly, pass `limit:` to cap the number of unread events. Events past the limit are dropped, which `Cruise::Watcher#poll_error` reports once.
+
+On macOS a watcher can't be created in a process that was forked without an `exec`, `Cruise::Watcher.new` raises `Cruise::ForkedProcessError` there.
 
 ## How It Works
 

@@ -149,4 +149,103 @@ class WatcherTest < Minitest::Spec
       FileUtils.rm_rf(directory)
     end
   end
+
+  it "reports events without a delay when debounce is 0" do
+    directory = File.realpath(Dir.mktmpdir("cruise-immediate"))
+    watcher = Cruise::Watcher.new(directory, debounce: 0)
+
+    begin
+      source = File.join(directory, "before.txt")
+      destination = File.join(directory, "after.txt")
+      File.write(source, "hey")
+
+      refute_nil(wait_for_event(watcher) { |event| event.path == source && event.kind == "created" })
+
+      File.rename(source, destination)
+
+      refute_nil(wait_for_event(watcher) { |event| event.path == destination && event.kind == "renamed" })
+    ensure
+      watcher.close
+      FileUtils.rm_rf(directory)
+    end
+  end
+
+  it "does not use the CPU while idle when debounce is 0" do
+    directory = Dir.mktmpdir("cruise-idle")
+    watcher = Cruise::Watcher.new(directory, debounce: 0)
+
+    begin
+      sleep 0.1
+      before = Process.clock_gettime(Process::CLOCK_PROCESS_CPUTIME_ID)
+      sleep 0.5
+
+      assert_operator Process.clock_gettime(Process::CLOCK_PROCESS_CPUTIME_ID) - before, :<, 0.1
+    ensure
+      watcher.close
+      FileUtils.rm_rf(directory)
+    end
+  end
+
+  [0, 0.02].each do |debounce|
+    it "keeps at most limit events and reports the dropped ones once with a debounce of #{debounce}" do
+      directory = Dir.mktmpdir("cruise-limit")
+      watcher = Cruise::Watcher.new(directory, debounce: debounce, limit: 3)
+
+      begin
+        10.times { |index| File.write(File.join(directory, "#{index}.txt"), "hey") }
+        sleep 0.5
+
+        assert_equal 3, Array.new(10) { watcher.poll }.compact.size
+        assert_match(/queue is full/, watcher.poll_error)
+        assert_nil watcher.poll_error
+      ensure
+        watcher.close
+        FileUtils.rm_rf(directory)
+      end
+    end
+  end
+
+  it "rejects a limit that is not positive" do
+    assert_raises(ArgumentError) { Cruise::Watcher.new(Dir.tmpdir, limit: 0) }
+  end
+
+  it "survives being inherited by a forked process" do
+    directory = File.realpath(Dir.mktmpdir("cruise-fork"))
+    watcher = Cruise::Watcher.new(directory, debounce: 0)
+
+    begin
+      pid = fork do
+        watcher.poll
+        watcher.close
+      end
+
+      _, status = Process.wait2(pid)
+
+      assert_predicate status, :success?
+
+      File.write(File.join(directory, "parent.txt"), "hey")
+
+      refute_nil(wait_for_event(watcher) { |event| event.path.end_with?("parent.txt") })
+    ensure
+      watcher.close
+      FileUtils.rm_rf(directory)
+    end
+  end
+
+  it "watches or raises in a forked process" do
+    directory = Dir.mktmpdir("cruise-forked")
+
+    pid = fork do
+      Cruise::Watcher.new(directory).close
+      exit!(RUBY_PLATFORM.include?("darwin") ? 1 : 0)
+    rescue Cruise::ForkedProcessError
+      exit!(RUBY_PLATFORM.include?("darwin") ? 0 : 1)
+    end
+
+    _, status = Process.wait2(pid)
+
+    assert_predicate status, :success?
+  ensure
+    FileUtils.rm_rf(directory)
+  end
 end

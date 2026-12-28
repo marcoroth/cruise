@@ -50,6 +50,8 @@ Metrics/BlockLength:
 
 Metrics/ClassLength:
   Max: 200
+  Exclude:
+    - "test/**/*"
 
 Metrics/ParameterLists:
   CountKeywordArgs: false

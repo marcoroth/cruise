@@ -54,7 +54,7 @@ static struct Watcher *get_watcher(VALUE self) {
   return watcher;
 }
 
-static VALUE watcher_initialize_native(VALUE self, VALUE paths, VALUE debounce, VALUE globs, VALUE only_kinds) {
+static VALUE watcher_initialize_native(VALUE self, VALUE paths, VALUE debounce, VALUE globs, VALUE only_kinds, VALUE limit) {
   long path_count = RARRAY_LEN(paths);
   long glob_count = RARRAY_LEN(globs);
   long only_count = RARRAY_LEN(only_kinds);
@@ -75,6 +75,7 @@ static VALUE watcher_initialize_native(VALUE self, VALUE paths, VALUE debounce, 
     NUM2DBL(debounce),
     glob_pointers, (size_t) glob_count,
     only_pointers, (size_t) only_count,
+    NUM2SIZET(limit),
     &read_fd,
     &error
   );
@@ -89,6 +90,8 @@ static VALUE watcher_initialize_native(VALUE self, VALUE paths, VALUE debounce, 
 
     if (strstr(message_cstr, "does not exist") || strstr(message_cstr, "Invalid glob pattern")) {
       error_class = rb_eArgError;
+    } else if (strstr(message_cstr, "forked process")) {
+      error_class = rb_const_get(rb_mCruise, rb_intern("ForkedProcessError"));
     }
 
     rb_raise(error_class, "%s", message_cstr);
@@ -169,7 +172,7 @@ void Init_cruise(void) {
   rb_cWatcher = rb_define_class_under(rb_mCruise, "Watcher", rb_cObject);
 
   rb_define_alloc_func(rb_cWatcher, watcher_alloc);
-  rb_define_private_method(rb_cWatcher, "initialize_native", watcher_initialize_native, 4);
+  rb_define_private_method(rb_cWatcher, "initialize_native", watcher_initialize_native, 5);
   rb_define_method(rb_cWatcher, "io", watcher_io, 0);
   rb_define_method(rb_cWatcher, "poll", watcher_poll, 0);
   rb_define_method(rb_cWatcher, "poll_error", watcher_poll_error, 0);
