@@ -7,6 +7,8 @@ module Cruise
 
   type kinds = String | Symbol | Array[String | Symbol]
 
+  type extensions = String | Symbol | Array[String | Symbol] | nil
+
   type debounce = _ToF
 
   type callback = ^(Event) -> void

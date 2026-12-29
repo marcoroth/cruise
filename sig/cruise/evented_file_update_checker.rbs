@@ -1,0 +1,104 @@
+# Generated from lib/cruise/evented_file_update_checker.rb with RBS::Inline
+
+module Cruise
+  # Drop-in replacement for ActiveSupport::EventedFileUpdateChecker, without the
+  # listen gem:
+  #
+  #   # config/environments/development.rb
+  #   require "cruise/evented_file_update_checker"
+  #
+  #   config.file_watcher = Cruise::EventedFileUpdateChecker
+  #
+  # It takes a list of files, a hash of directories to the extensions to watch
+  # in them, and the block to run when something changed. No extensions means
+  # every file.
+  #
+  # There is no Ruby thread behind it, #updated? reads the events Cruise queued
+  # since the last call. Where Cruise can't watch, like in a forked process on
+  # macOS, it compares modification times on every call instead.
+  class EventedFileUpdateChecker
+    KINDS: Array[String]
+
+    MAX_UNREAD_EVENTS: Integer
+
+    # : (EventedFileUpdateChecker checker) -> void
+    def self.register: (EventedFileUpdateChecker checker) -> void
+
+    # : (Array[path] files, ?Hash[path, extensions] dirs) { () -> untyped } -> void
+    def initialize: (Array[path] files, ?Hash[path, extensions] dirs) { () -> untyped } -> void
+
+    # : () -> bool
+    def updated?: () -> bool
+
+    # : () -> untyped
+    def execute: () -> untyped
+
+    # : () ?{ () -> void } -> true?
+    def execute_if_updated: () ?{ () -> void } -> true?
+
+    # : () -> void
+    def after_fork: () -> void
+
+    # : () -> String
+    def inspect: () -> String
+
+    private
+
+    # : () -> void
+    def refresh: () -> void
+
+    # : () -> void
+    def restart: () -> void
+
+    # : () -> void
+    def start: () -> void
+
+    # : () -> void
+    def open_watcher: () -> void
+
+    # : (Array[String] paths) -> Watcher
+    def create_watcher: (Array[String] paths) -> Watcher
+
+    # : () -> void
+    def resolve_paths: () -> void
+
+    # : (String path) -> String
+    def real_path: (String path) -> String
+
+    # : () -> void
+    def read_events: () -> void
+
+    # : (Event event) -> bool
+    def relevant?: (Event event) -> bool
+
+    # : (Event event) -> bool
+    def moved?: (Event event) -> bool
+
+    # : (String path) -> bool
+    def watched?: (String path) -> bool
+
+    # : (String directory) -> bool
+    def watched_files_in?: (String directory) -> bool
+
+    # : (String path) -> bool
+    def maybe_watched_directory?: (String path) -> bool
+
+    # : () -> void
+    def compare_snapshot: () -> void
+
+    # : () -> Hash[String, untyped]
+    def take_snapshot: () -> Hash[String, untyped]
+
+    # : (String path) -> untyped
+    def signature: (String path) -> untyped
+
+    # : (extensions extensions) -> Array[String]
+    def normalize_extensions: (extensions extensions) -> Array[String]
+
+    # : (String path, Array[String] directories) -> bool
+    def inside_any?: (String path, Array[String] directories) -> bool
+
+    # : (String path, String directory) -> bool
+    def inside?: (String path, String directory) -> bool
+  end
+end
