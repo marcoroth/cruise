@@ -114,6 +114,18 @@ handler = proc { |event| puts event }
 Cruise.watch("app/views", callback: handler)
 ```
 
+### Ready Callback
+
+`Cruise.watch` blocks, so pass `on_ready:` to run code once every path is being watched. Changes from then on are reported, including ones made while the callback runs:
+
+```ruby
+Cruise.watch("app/views", on_ready: -> { puts "Watching for changes..." }) do |event|
+  puts event
+end
+```
+
+Use it to read the current state of your files without missing an edit between reading and watching.
+
 ### Rails
 
 `Cruise::EventedFileUpdateChecker` is a drop-in replacement for `ActiveSupport::EventedFileUpdateChecker` that doesn't need the `listen` gem. Rails uses it to find out whether code, routes and locales have to be reloaded:

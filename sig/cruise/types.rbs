@@ -14,4 +14,6 @@ module Cruise
   type callback = ^(Event) -> void
 
   type error_callback = ^(String) -> void
+
+  type ready_callback = ^() -> void
 end
