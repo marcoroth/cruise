@@ -16,14 +16,14 @@ pub(crate) enum Backend {
 }
 
 impl Backend {
-  pub(crate) fn new(debounce: f64, shared: Arc<Shared>) -> notify::Result<Self> {
-    if debounce == 0.0 {
-      return notify::recommended_watcher(move |result| handle_event(&shared, result)).map(Backend::Immediate);
+  pub(crate) fn new(debounce: Duration, shared: Arc<Shared>) -> notify::Result<Self> {
+    if debounce.is_zero() {
+      return notify::recommended_watcher(move |result| shared.guarded(|| handle_event(&shared, result))).map(Backend::Immediate);
     }
 
-    let handler = move |result: DebounceEventResult| handle_debounced(&shared, result);
+    let handler = move |result: DebounceEventResult| shared.guarded(|| handle_debounced(&shared, result));
 
-    new_debouncer_opt(Duration::from_secs_f64(debounce), None, handler, NoCache, notify::Config::default()).map(Backend::Debounced)
+    new_debouncer_opt(debounce, None, handler, NoCache, notify::Config::default()).map(Backend::Debounced)
   }
 
   pub(crate) fn watch(&mut self, path: &Path) -> notify::Result<()> {

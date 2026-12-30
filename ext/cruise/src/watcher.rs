@@ -7,12 +7,15 @@
 //! (`IO#wait_readable`) instead of blocking a thread — which is what makes the
 //! watcher cooperate with Ruby's fiber scheduler.
 
+use std::any::Any;
 use std::collections::VecDeque;
 use std::mem::ManuallyDrop;
 use std::os::fd::RawFd;
 use std::os::raw::{c_int, c_void};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
+use std::time::Duration;
 
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use notify::event::{CreateKind, ModifyKind, RemoveKind};
@@ -67,8 +70,17 @@ impl Shared {
     added
   }
 
+  /// Runs a callback on the watcher's background thread, and reports a panic
+  /// instead of letting it unwind into the operating system's code.
+  pub(crate) fn guarded(&self, callback: impl FnOnce()) {
+    if let Err(payload) = catch_unwind(AssertUnwindSafe(callback)) {
+      self.enqueue_error(format!("Cruise panicked: {}", panic_message(&*payload)));
+      self.wake();
+    }
+  }
+
   fn push(&self, path: String, kind: &str) -> bool {
-    let mut pending = self.pending.lock().unwrap();
+    let mut pending = lock(&self.pending);
 
     if self.limit.is_some_and(|limit| pending.events.len() >= limit) {
       let first = !pending.overflowed;
@@ -88,7 +100,7 @@ impl Shared {
   }
 
   pub(crate) fn enqueue_error(&self, message: String) {
-    let mut errors = self.errors.lock().unwrap();
+    let mut errors = lock(&self.errors);
 
     while errors.len() >= MAX_QUEUED_ERRORS {
       errors.pop_front();
@@ -122,6 +134,8 @@ pub struct Watcher {
 
 impl Watcher {
   pub fn new(paths: &[String], debounce: f64, globs: &[String], only_kinds: Vec<String>, limit: Option<usize>) -> Result<(Self, RawFd), String> {
+    let debounce = Duration::try_from_secs_f64(debounce).map_err(|error| format!("Invalid debounce: {error}"))?;
+
     if !backend_available() {
       return Err("FSEvents cannot be used in a forked process on macOS".to_string());
     }
@@ -188,15 +202,32 @@ impl Watcher {
 
   fn lock<'a, T>(&self, mutex: &'a Mutex<T>) -> Option<MutexGuard<'a, T>> {
     if self.is_inherited() {
-      mutex.try_lock().ok()
+      match mutex.try_lock() {
+        Ok(guard) => Some(guard),
+        Err(TryLockError::Poisoned(error)) => Some(error.into_inner()),
+        Err(TryLockError::WouldBlock) => None,
+      }
     } else {
-      Some(mutex.lock().unwrap())
+      Some(lock(mutex))
     }
   }
 
   fn is_inherited(&self) -> bool {
     self.owner != std::process::id()
   }
+}
+
+/// Locks a queue, also when a panic poisoned it: every push and pop leaves the queue usable.
+fn lock<T>(queue: &Mutex<T>) -> MutexGuard<'_, T> {
+  queue.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub(crate) fn panic_message(payload: &(dyn Any + Send)) -> String {
+  payload
+    .downcast_ref::<&str>()
+    .map(|message| (*message).to_string())
+    .or_else(|| payload.downcast_ref::<String>().cloned())
+    .unwrap_or_else(|| "unknown panic".to_string())
 }
 
 impl Drop for Watcher {
@@ -260,5 +291,50 @@ fn event_kind_to_string(kind: &EventKind) -> &'static str {
     EventKind::Remove(_) => "removed",
     EventKind::Access(_) => "accessed",
     EventKind::Any | EventKind::Other => "changed",
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn a_poisoned_queue_stays_usable() {
+    let queue = Mutex::new(VecDeque::from([1]));
+
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+      let _guard = queue.lock().unwrap();
+      panic!("poison the queue");
+    }));
+
+    assert!(queue.is_poisoned());
+    assert_eq!(lock(&queue).pop_front(), Some(1));
+  }
+
+  #[test]
+  fn a_panic_in_a_callback_is_reported() {
+    let (read_fd, write_fd) = make_pipe().unwrap();
+
+    let shared = Shared {
+      pending: Mutex::new(Pending::default()),
+      errors: Mutex::new(VecDeque::new()),
+      glob_set: None,
+      only_kinds: Vec::new(),
+      limit: None,
+      write_fd,
+    };
+
+    shared.guarded(|| {
+      let _guard = shared.pending.lock().unwrap();
+      panic!("callback failed");
+    });
+
+    let mut byte = [0u8];
+    let read = unsafe { libc::read(read_fd, byte.as_mut_ptr() as *mut c_void, 1) };
+    unsafe { libc::close(read_fd) };
+
+    assert_eq!(read, 1);
+    assert_eq!(lock(&shared.errors).pop_front().as_deref(), Some("Cruise panicked: callback failed"));
+    assert!(shared.push("file.rb".to_string(), "modified"));
   }
 }
