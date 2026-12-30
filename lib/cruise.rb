@@ -29,24 +29,27 @@ module Cruise
     # IO#wait_readable, so this releases the GVL for other threads and, when a
     # Fiber scheduler is set (e.g. inside Async), yields to other fibers instead
     # of blocking the reactor.
-    #: (*paths paths, ?glob: globs?, ?debounce: debounce, ?only: kinds?, ?callback: callback?, ?on_error: error_callback?) ?{ (Event) -> void } -> void
-    def watch(*paths, glob: nil, debounce: DEFAULT_DEBOUNCE, only: nil, callback: nil, on_error: nil, &block)
+    #
+    # Calls `on_ready` once every path is being watched. A change made from then
+    # on is reported, also one made while `on_ready` runs.
+    #: (*paths paths, ?glob: globs?, ?debounce: debounce, ?only: kinds?, ?callback: callback?, ?on_error: error_callback?, ?on_ready: ready_callback?) ?{ (Event) -> void } -> void
+    def watch(*paths, glob: nil, debounce: DEFAULT_DEBOUNCE, only: nil, callback: nil, on_error: nil, on_ready: nil, &block)
       callback = block || callback
 
       raise ArgumentError, "Cruise.watch requires a block or callback" unless callback
-
-      error_handler = on_error || DEFAULT_ERROR_HANDLER
 
       watcher = Watcher.new(*paths, glob: glob, debounce: debounce, only: only)
       io = watcher.io
 
       begin
+        on_ready&.call
+
         loop do
           io.wait_readable
           closed = drain_wakeups(io)
 
           while (message = watcher.poll_error)
-            error_handler.call(message)
+            (on_error || DEFAULT_ERROR_HANDLER).call(message)
           end
 
           while (event = watcher.poll)

@@ -2,6 +2,7 @@
 
 require "test_helper"
 require "fileutils"
+require "timeout"
 
 class CruiseTest < Minitest::Spec
   it "has a version" do
@@ -44,6 +45,62 @@ class CruiseTest < Minitest::Spec
     assert_empty reported_errors
   ensure
     FileUtils.rm_rf(directory)
+  end
+
+  it "calls on_ready once and reports a change made while it runs" do
+    directory = File.realpath(Dir.mktmpdir("cruise-test"))
+    path = File.join(directory, "ready.txt")
+    calls = []
+
+    ready = lambda do
+      calls << :ready
+      File.write(path, "hello")
+    end
+
+    Timeout.timeout(5) do
+      catch(:stop) do
+        Cruise.watch(directory, on_ready: ready) do |event|
+          next unless event.path == path
+
+          calls << :event
+          throw(:stop)
+        end
+      end
+    end
+
+    assert_equal [:ready, :event], calls
+  ensure
+    FileUtils.rm_rf(directory)
+  end
+
+  it "closes the watcher when on_ready raises" do
+    directory = Dir.mktmpdir("cruise-test")
+    existing = ObjectSpace.each_object(Cruise::Watcher).to_a
+    created = []
+
+    ready = lambda do
+      created = ObjectSpace.each_object(Cruise::Watcher).to_a - existing
+      raise "not ready"
+    end
+
+    error = assert_raises(RuntimeError) do
+      Cruise.watch(directory, on_ready: ready) { |event| event }
+    end
+
+    assert_equal "not ready", error.message
+    assert_equal([true], created.map { |watcher| watcher.io.closed? })
+  ensure
+    FileUtils.rm_rf(directory)
+  end
+
+  it "doesn't call on_ready when a path can't be watched" do
+    calls = []
+
+    assert_raises(ArgumentError) do
+      Cruise.watch("/nonexistent/path/that/does/not/exist", on_ready: -> { calls << :ready }) { |event| event }
+    end
+
+    assert_empty calls
   end
 
   it "raises when path does not exist" do
